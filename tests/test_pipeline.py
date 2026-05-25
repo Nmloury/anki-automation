@@ -449,3 +449,68 @@ def test_emit_report_per_card_index_for_skill_round_trip(capsys):
     emit_report(results, run_id="20260524T000055Z", mode="run")
     report = json.loads(capsys.readouterr().out)
     assert all("index" in c for c in report["cards"])
+
+
+# ---------------------------------------------------------------------------
+# Task 12: Re-run loop, failures file immutability, collection-wide dedup
+# ---------------------------------------------------------------------------
+
+def test_rerun_against_failures_file_resolves_subset(tmp_path):
+    fake = FakeAnkiConnect()
+    fake.seed_deck("DS-Concepts")
+    c = AnkiClient()
+    c.invoke = fake.invoke
+
+    fake.set_force_null(0)
+    results1, failures_path1 = run_pipeline(
+        _two_card_input(), c, output_dir=tmp_path, run_id="20260524T000060Z"
+    )
+    assert failures_path1 is not None
+    assert any(r.status == "added" for r in results1)
+    assert any(r.status == "add_failed" for r in results1)
+
+    fake.set_force_null()  # clear forced failure
+    failures_data = json.loads(failures_path1.read_text())
+    results2, failures_path2 = run_pipeline(
+        failures_data, c, output_dir=tmp_path, run_id="20260524T000061Z"
+    )
+    assert results2[0].status == "added"
+    assert failures_path2 is None
+
+
+def test_rerun_failures_file_not_mutated(tmp_path):
+    fake = FakeAnkiConnect()
+    fake.seed_deck("DS-Concepts")
+    c = AnkiClient()
+    c.invoke = fake.invoke
+
+    fake.set_force_null(0)
+    _, failures_path1 = run_pipeline(
+        _two_card_input(), c, output_dir=tmp_path, run_id="20260524T000062Z"
+    )
+    content_before = failures_path1.read_text()
+    mtime_before = failures_path1.stat().st_mtime
+
+    fake.set_force_null()
+    failures_data = json.loads(failures_path1.read_text())
+    run_pipeline(failures_data, c, output_dir=tmp_path, run_id="20260524T000063Z")
+
+    assert failures_path1.read_text() == content_before
+    assert failures_path1.stat().st_mtime == mtime_before
+
+
+def test_dedup_scope_is_collection_wide(tmp_path):
+    fake = FakeAnkiConnect()
+    fake.seed_deck("DS-Concepts")
+    fake.seed_deck("ML-Concepts")
+    c = AnkiClient()
+    c.invoke = fake.invoke
+
+    run_pipeline(_basic_input(), c, output_dir=tmp_path, run_id="20260524T000064Z")
+
+    # Same front, different deck — still a duplicate collection-wide (ADR-0002)
+    data2 = _basic_input()
+    data2["deck"] = "ML-Concepts"
+    results, _ = run_pipeline(data2, c, output_dir=tmp_path, run_id="20260524T000065Z")
+    assert results[0].status == "duplicate"
+    assert fake.note_count == 1
