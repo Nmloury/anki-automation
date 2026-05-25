@@ -287,3 +287,56 @@ def test_jsonl_appends_across_runs(fake, client, tmp_path):
     run_pipeline(data2, client, output_dir=tmp_path, run_id="20260524T000029Z")
     lines = (tmp_path / "added.jsonl").read_text().strip().splitlines()
     assert len(lines) == 2
+
+
+# ---------------------------------------------------------------------------
+# Task 10: Deck management — create_decks allowlist (ADR-0007)
+# ---------------------------------------------------------------------------
+
+def test_deck_created_when_in_allowlist(fake, client, tmp_path):
+    data = _basic_input()
+    data["deck"] = "NewDeck"
+    data["create_decks"] = ["NewDeck"]
+    run_pipeline(data, client, output_dir=tmp_path, run_id="20260524T000030Z")
+    assert "NewDeck" in fake.decks
+
+
+def test_deck_not_created_when_not_in_allowlist(fake, client, tmp_path):
+    data = _basic_input()
+    data["deck"] = "InventedDeck"
+    data["create_decks"] = []
+    results, _ = run_pipeline(data, client, output_dir=tmp_path, run_id="20260524T000031Z")
+    assert results[0].status == "validation_error"
+    assert "deck_not_found_and_not_allowlisted" in results[0].reason
+    assert "InventedDeck" not in fake.decks
+
+
+def test_existing_deck_in_allowlist_not_recreated(fake, client, tmp_path):
+    deck_count_before = len(fake.decks)
+    data = _basic_input()
+    data["create_decks"] = ["DS-Concepts"]
+    run_pipeline(data, client, output_dir=tmp_path, run_id="20260524T000032Z")
+    assert len(fake.decks) == deck_count_before
+
+
+def test_card_level_deck_overrides_top_level(fake, client, tmp_path):
+    fake.seed_deck("ML-Concepts")
+    data = _basic_input()
+    data["deck"] = "DS-Concepts"
+    data["cards"][0]["deck"] = "ML-Concepts"
+    results, _ = run_pipeline(data, client, output_dir=tmp_path, run_id="20260524T000033Z")
+    assert results[0].status == "added"
+    log_entry = json.loads((tmp_path / "added.jsonl").read_text().strip())
+    assert log_entry["deck"] == "ML-Concepts"
+
+
+def test_failures_file_preserves_create_decks(fake, client, tmp_path):
+    fake.set_force_null(0)
+    data = _two_card_input()
+    data["create_decks"] = ["SomeDeck"]
+    _, failures_path = run_pipeline(
+        data, client, output_dir=tmp_path, run_id="20260524T000034Z"
+    )
+    if failures_path:
+        failures = json.loads(failures_path.read_text())
+        assert failures["create_decks"] == ["SomeDeck"]
