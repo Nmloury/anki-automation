@@ -164,3 +164,126 @@ def test_cloze_missing_deletion_is_validation_error(fake, client, tmp_path):
     )
     assert results[0].status == "validation_error"
     assert fake.note_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Task 9: Partial failures, failures file schema, re-run safety
+# ---------------------------------------------------------------------------
+
+def _two_card_input() -> dict:
+    return {
+        "deck": "DS-Concepts",
+        "default_tags": ["source::test"],
+        "needs_review": False,
+        "create_decks": [],
+        "cards": [
+            {
+                "note_type": "Basic",
+                "fields": {"Front": "What is IV?", "Back": "Instrumental variable."},
+                "tags": [],
+                "deck": None,
+                "card_role": "fact",
+            },
+            {
+                "note_type": "Basic",
+                "fields": {"Front": "What is LATE?", "Back": "Local average treatment effect."},
+                "tags": [],
+                "deck": None,
+                "card_role": "fact",
+            },
+        ],
+    }
+
+
+def test_partial_failure_first_card_null(fake, client, tmp_path):
+    fake.set_force_null(0)
+    results, failures_path = run_pipeline(
+        _two_card_input(), client, output_dir=tmp_path, run_id="20260524T000020Z"
+    )
+    statuses = {r.index: r.status for r in results}
+    assert statuses[0] == "add_failed"
+    assert statuses[1] == "added"
+
+
+def test_partial_failure_produces_failures_file(fake, client, tmp_path):
+    fake.set_force_null(0)
+    _, failures_path = run_pipeline(
+        _two_card_input(), client, output_dir=tmp_path, run_id="20260524T000021Z"
+    )
+    assert failures_path is not None
+    failures = json.loads(failures_path.read_text())
+    assert len(failures["cards"]) == 1
+    assert failures["cards"][0]["fields"]["Front"] == "What is IV?"
+
+
+def test_partial_failure_only_success_logged_to_jsonl(fake, client, tmp_path):
+    fake.set_force_null(0)
+    run_pipeline(_two_card_input(), client, output_dir=tmp_path, run_id="20260524T000022Z")
+    lines = (tmp_path / "added.jsonl").read_text().strip().splitlines()
+    assert len(lines) == 1
+    entry = json.loads(lines[0])
+    assert entry["fields"]["Front"] == "What is LATE?"
+
+
+def test_failures_file_has_approved_cards_schema(fake, client, tmp_path):
+    fake.set_force_null(0)
+    _, failures_path = run_pipeline(
+        _two_card_input(), client, output_dir=tmp_path, run_id="20260524T000023Z"
+    )
+    failures = json.loads(failures_path.read_text())
+    assert "deck" in failures
+    assert "default_tags" in failures
+    assert "needs_review" in failures
+    assert "create_decks" in failures
+    assert "cards" in failures
+
+
+def test_rerun_against_failures_file_no_double_add(fake, client, tmp_path):
+    run_pipeline(_basic_input(), client, output_dir=tmp_path, run_id="20260524T000024Z")
+    assert fake.note_count == 1
+
+    results, failures_path = run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000025Z"
+    )
+    assert results[0].status == "duplicate"
+    assert fake.note_count == 1
+    assert failures_path is None
+
+
+def test_tool_never_writes_to_input_path(fake, client, tmp_path):
+    input_path = tmp_path / "input.json"
+    input_path.write_text(json.dumps(_basic_input()))
+    mtime_before = input_path.stat().st_mtime
+
+    run_pipeline(_basic_input(), client, output_dir=tmp_path / "out", run_id="20260524T000026Z")
+
+    assert input_path.stat().st_mtime == mtime_before
+
+
+def test_no_failures_file_when_all_succeed(fake, client, tmp_path):
+    _, failures_path = run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000027Z"
+    )
+    assert failures_path is None
+    assert not list(tmp_path.glob("failures-*.json"))
+
+
+def test_jsonl_appends_across_runs(fake, client, tmp_path):
+    data1 = {
+        "deck": "DS-Concepts",
+        "default_tags": [],
+        "needs_review": False,
+        "create_decks": [],
+        "cards": [{"note_type": "Basic", "fields": {"Front": "Q1?", "Back": "A1."}, "tags": [], "deck": None}],
+    }
+    data2 = {
+        "deck": "DS-Concepts",
+        "default_tags": [],
+        "needs_review": False,
+        "create_decks": [],
+        "cards": [{"note_type": "Basic", "fields": {"Front": "Q2?", "Back": "A2."}, "tags": [], "deck": None}],
+    }
+    run_pipeline(data1, client, output_dir=tmp_path, run_id="20260524T000028Z")
+    run_pipeline(data2, client, output_dir=tmp_path, run_id="20260524T000029Z")
+    lines = (tmp_path / "added.jsonl").read_text().strip().splitlines()
+    assert len(lines) == 2
