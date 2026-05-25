@@ -1,0 +1,96 @@
+import json
+import pytest
+from pathlib import Path
+
+from anki_client import AnkiClient
+from add_cards import run_pipeline
+from tests.fake_anki import FakeAnkiConnect
+
+
+@pytest.fixture
+def fake():
+    f = FakeAnkiConnect()
+    f.seed_deck("DS-Concepts")
+    return f
+
+
+@pytest.fixture
+def client(fake):
+    c = AnkiClient()
+    c.invoke = fake.invoke
+    return c
+
+
+def _basic_input() -> dict:
+    return {
+        "deck": "DS-Concepts",
+        "default_tags": ["source::test", "added::2026-05-24"],
+        "needs_review": False,
+        "create_decks": [],
+        "cards": [
+            {
+                "note_type": "Basic",
+                "fields": {"Front": "What is IV?", "Back": "Instrumental variable."},
+                "tags": ["causal-inference::iv"],
+                "deck": None,
+                "card_role": "fact",
+            }
+        ],
+    }
+
+
+def test_basic_card_added(fake, client, tmp_path):
+    results, failures_path = run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000000Z"
+    )
+    assert len(results) == 1
+    assert results[0].status == "added"
+    assert results[0].note_id is not None
+    assert failures_path is None
+
+
+def test_basic_card_synced(fake, client, tmp_path):
+    run_pipeline(_basic_input(), client, output_dir=tmp_path, run_id="20260524T000001Z")
+    assert fake.sync_called
+
+
+def test_basic_card_logged_to_jsonl(fake, client, tmp_path):
+    run_pipeline(_basic_input(), client, output_dir=tmp_path, run_id="20260524T000002Z")
+    log_path = tmp_path / "added.jsonl"
+    assert log_path.exists()
+    lines = log_path.read_text().strip().splitlines()
+    assert len(lines) == 1
+    entry = json.loads(lines[0])
+    assert entry["note_type"] == "Basic"
+    assert entry["deck"] == "DS-Concepts"
+    assert entry["run_id"] == "20260524T000002Z"
+    assert isinstance(entry["note_id"], int)
+
+
+def test_basic_card_tags_include_defaults(fake, client, tmp_path):
+    run_pipeline(_basic_input(), client, output_dir=tmp_path, run_id="20260524T000003Z")
+    log_path = tmp_path / "added.jsonl"
+    entry = json.loads(log_path.read_text().strip())
+    assert "source::test" in entry["tags"]
+    assert "added::2026-05-24" in entry["tags"]
+    assert "causal-inference::iv" in entry["tags"]
+
+
+def test_basic_card_needs_review_tag(fake, client, tmp_path):
+    data = _basic_input()
+    data["needs_review"] = True
+    run_pipeline(data, client, output_dir=tmp_path, run_id="20260524T000004Z")
+    log_path = tmp_path / "added.jsonl"
+    entry = json.loads(log_path.read_text().strip())
+    assert "needs-review" in entry["tags"]
+
+
+def test_existing_tag_casing_preserved(fake, client, tmp_path):
+    fake.seed_tag("ML::Theory")
+    data = _basic_input()
+    data["cards"][0]["tags"] = ["ml::theory"]  # lowercase candidate
+    run_pipeline(data, client, output_dir=tmp_path, run_id="20260524T000005Z")
+    log_path = tmp_path / "added.jsonl"
+    entry = json.loads(log_path.read_text().strip())
+    assert "ML::Theory" in entry["tags"]
+    assert "ml::theory" not in entry["tags"]
