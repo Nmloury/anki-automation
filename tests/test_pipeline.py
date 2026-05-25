@@ -514,3 +514,17 @@ def test_dedup_scope_is_collection_wide(tmp_path):
     results, _ = run_pipeline(data2, c, output_dir=tmp_path, run_id="20260524T000065Z")
     assert results[0].status == "duplicate"
     assert fake.note_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Task 13: Acceptance criteria verification — sync failure surface test
+# ---------------------------------------------------------------------------
+
+def test_sync_failure_surfaced_not_swallowed(fake, client, tmp_path, capsys):
+    fake.set_sync_failure(RuntimeError("network timeout"))
+    results, _ = run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000070Z"
+    )
+    assert results[0].status == "added"
+    captured = capsys.readouterr()
+    assert "sync" in captured.err.lower() or "network timeout" in captured.err
