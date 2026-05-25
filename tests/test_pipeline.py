@@ -94,3 +94,73 @@ def test_existing_tag_casing_preserved(fake, client, tmp_path):
     entry = json.loads(log_path.read_text().strip())
     assert "ML::Theory" in entry["tags"]
     assert "ml::theory" not in entry["tags"]
+
+
+# ---------------------------------------------------------------------------
+# Task 8: Cloze + validation-error pipeline behavior
+# ---------------------------------------------------------------------------
+
+def _cloze_input() -> dict:
+    return {
+        "deck": "DS-Concepts",
+        "default_tags": ["source::test"],
+        "needs_review": False,
+        "create_decks": [],
+        "cards": [
+            {
+                "note_type": "Cloze",
+                "fields": {
+                    "Text": "IV is {{c1::an instrument}} for causal inference.",
+                    "Extra": "LATE is the estimand.",
+                },
+                "tags": ["causal-inference::late"],
+                "deck": None,
+                "card_role": "elaboration",
+            }
+        ],
+    }
+
+
+def test_cloze_card_added(fake, client, tmp_path):
+    results, failures_path = run_pipeline(
+        _cloze_input(), client, output_dir=tmp_path, run_id="20260524T000010Z"
+    )
+    assert results[0].status == "added"
+    assert failures_path is None
+
+
+def test_cloze_card_fields_logged_correctly(fake, client, tmp_path):
+    run_pipeline(_cloze_input(), client, output_dir=tmp_path, run_id="20260524T000011Z")
+    entry = json.loads((tmp_path / "added.jsonl").read_text().strip())
+    assert entry["note_type"] == "Cloze"
+    assert "{{c1::" in entry["fields"]["Text"]
+
+
+def test_validation_error_lands_in_failures_file(fake, client, tmp_path):
+    data = _basic_input()
+    data["cards"][0]["note_type"] = "Unknown"
+    results, failures_path = run_pipeline(
+        data, client, output_dir=tmp_path, run_id="20260524T000012Z"
+    )
+    assert results[0].status == "validation_error"
+    assert failures_path is not None
+    failures = json.loads(failures_path.read_text())
+    assert len(failures["cards"]) == 1
+    assert failures["cards"][0]["note_type"] == "Unknown"
+
+
+def test_validation_error_card_does_not_reach_anki(fake, client, tmp_path):
+    data = _basic_input()
+    data["cards"][0]["fields"]["Front"] = ""  # empty first field
+    run_pipeline(data, client, output_dir=tmp_path, run_id="20260524T000013Z")
+    assert fake.note_count == 0
+
+
+def test_cloze_missing_deletion_is_validation_error(fake, client, tmp_path):
+    data = _cloze_input()
+    data["cards"][0]["fields"]["Text"] = "IV is an instrument."  # no {{c1::}}
+    results, failures_path = run_pipeline(
+        data, client, output_dir=tmp_path, run_id="20260524T000014Z"
+    )
+    assert results[0].status == "validation_error"
+    assert fake.note_count == 0
