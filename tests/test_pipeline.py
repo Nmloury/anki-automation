@@ -340,3 +340,112 @@ def test_failures_file_preserves_create_decks(fake, client, tmp_path):
     if failures_path:
         failures = json.loads(failures_path.read_text())
         assert failures["create_decks"] == ["SomeDeck"]
+
+
+# ---------------------------------------------------------------------------
+# Task 11: --check-only mode and emit_report
+# ---------------------------------------------------------------------------
+
+from add_cards import emit_report, CardResult
+
+
+def test_check_only_no_write(fake, client, tmp_path):
+    results, failures_path = run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000040Z", check_only=True
+    )
+    assert not (tmp_path / "added.jsonl").exists()
+    assert failures_path is None
+    assert not list(tmp_path.glob("failures-*.json"))
+
+
+def test_check_only_no_sync(fake, client, tmp_path):
+    run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000041Z", check_only=True
+    )
+    assert not fake.sync_called
+
+
+def test_check_only_reports_valid_status(fake, client, tmp_path):
+    results, _ = run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000042Z", check_only=True
+    )
+    assert results[0].status == "valid"
+
+
+def test_check_only_reports_duplicate_without_adding(fake, client, tmp_path):
+    run_pipeline(_basic_input(), client, output_dir=tmp_path, run_id="20260524T000043Z")
+    results, _ = run_pipeline(
+        _basic_input(), client, output_dir=tmp_path, run_id="20260524T000044Z", check_only=True
+    )
+    assert results[0].status == "duplicate"
+    assert fake.note_count == 1
+
+
+def test_check_only_reports_validation_error(fake, client, tmp_path):
+    data = _basic_input()
+    data["cards"][0]["fields"]["Front"] = ""
+    results, _ = run_pipeline(
+        data, client, output_dir=tmp_path, run_id="20260524T000045Z", check_only=True
+    )
+    assert results[0].status == "validation_error"
+
+
+def test_emit_report_run_mode_json_to_stdout(capsys):
+    results = [CardResult(index=0, status="added", note_id=1001)]
+    emit_report(results, run_id="20260524T000050Z", mode="run")
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report["mode"] == "run"
+    assert report["summary"]["added"] == 1
+    assert report["cards"][0]["status"] == "added"
+    assert report["cards"][0]["note_id"] == 1001
+
+
+def test_emit_report_check_only_mode(capsys):
+    results = [CardResult(index=0, status="valid")]
+    emit_report(results, run_id="20260524T000051Z", mode="check_only")
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report["mode"] == "check_only"
+    assert report["summary"]["added"] == 1  # would_add = 1
+
+
+def test_emit_report_human_summary_to_stderr(capsys):
+    results = [
+        CardResult(index=0, status="added", note_id=1001),
+        CardResult(index=1, status="duplicate"),
+        CardResult(index=2, status="validation_error", reason="empty first field 'Front'"),
+    ]
+    emit_report(results, run_id="20260524T000052Z", mode="run")
+    captured = capsys.readouterr()
+    assert "Added 1" in captured.err
+    assert "1 duplicate" in captured.err
+    assert "validation-failed 1" in captured.err
+
+
+def test_emit_report_includes_failures_file_path(capsys, tmp_path):
+    results = [CardResult(index=0, status="add_failed")]
+    failures = tmp_path / "failures-X.json"
+    emit_report(results, run_id="20260524T000053Z", mode="run", failures_path=failures)
+    report = json.loads(capsys.readouterr().out)
+    assert "failures_file" in report
+    assert "failures-X.json" in report["failures_file"]
+
+
+def test_emit_report_cards_sorted_by_index(capsys):
+    results = [
+        CardResult(index=2, status="added", note_id=1003),
+        CardResult(index=0, status="duplicate"),
+        CardResult(index=1, status="validation_error", reason="bad"),
+    ]
+    emit_report(results, run_id="20260524T000054Z", mode="run")
+    report = json.loads(capsys.readouterr().out)
+    indices = [c["index"] for c in report["cards"]]
+    assert indices == [0, 1, 2]
+
+
+def test_emit_report_per_card_index_for_skill_round_trip(capsys):
+    results = [CardResult(index=0, status="added", note_id=1001)]
+    emit_report(results, run_id="20260524T000055Z", mode="run")
+    report = json.loads(capsys.readouterr().out)
+    assert all("index" in c for c in report["cards"])
