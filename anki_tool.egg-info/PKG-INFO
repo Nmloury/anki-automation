@@ -1,0 +1,10 @@
+Metadata-Version: 2.4
+Name: anki-tool
+Version: 0.1.0
+Requires-Python: >=3.11
+License-File: LICENSE
+Requires-Dist: requests>=2.31
+Requires-Dist: trafilatura>=1.6
+Requires-Dist: pypdf>=3.17
+Requires-Dist: python-docx>=1.1
+Dynamic: license-file

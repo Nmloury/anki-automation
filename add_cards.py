@@ -114,7 +114,15 @@ def run_pipeline(
         anki_notes.append(build_anki_note(card, deck, resolved))
         ready_map.append(i)
 
-    # Step 3: Dedup via can_add_notes — collection-wide (ADR-0002)
+    # Step 3: Create decks from explicit allowlist only (ADR-0007)
+    # Must happen before can_add_notes — AnkiConnect returns false for notes
+    # destined for a deck that doesn't exist yet.
+    if not check_only:
+        for deck_name in create_decks:
+            if deck_name not in existing_decks:
+                client.create_deck(deck_name)
+
+    # Step 4: Dedup via can_add_notes — collection-wide (ADR-0002)
     can_add = client.can_add_notes(anki_notes) if anki_notes else []
     survivors: list[tuple[int, dict]] = []
     for j, (ok, note) in enumerate(zip(can_add, anki_notes)):
@@ -128,11 +136,6 @@ def run_pipeline(
         for i, _ in survivors:
             results.append(CardResult(index=i, status="valid"))
         return results, None
-
-    # Step 4: Create decks from explicit allowlist only (ADR-0007)
-    for deck_name in create_decks:
-        if deck_name not in existing_decks:
-            client.create_deck(deck_name)
 
     # Step 5: Add survivors — add-what-you-can, never atomic (ADR-0005)
     survivor_notes = [note for _, note in survivors]

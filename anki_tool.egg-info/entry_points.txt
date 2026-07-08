@@ -1,0 +1,2 @@
+[console_scripts]
+add-cards = add_cards:main

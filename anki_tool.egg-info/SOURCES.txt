@@ -1,0 +1,13 @@
+LICENSE
+README.md
+add_cards.py
+anki_client.py
+config.py
+pyproject.toml
+tags.py
+anki_tool.egg-info/PKG-INFO
+anki_tool.egg-info/SOURCES.txt
+anki_tool.egg-info/dependency_links.txt
+anki_tool.egg-info/entry_points.txt
+anki_tool.egg-info/requires.txt
+anki_tool.egg-info/top_level.txt
